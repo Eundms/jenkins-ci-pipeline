@@ -2,8 +2,7 @@ pipeline {
     agent any
 
     tools {
-        gradle 'gradle-8.2.1'
-        jdk 'jdk-17.0.2'
+        jdk 'temurin-21.0.13.1+2'
     }
 
     parameters {

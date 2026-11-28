@@ -62,15 +62,7 @@ sudo systemctl daemon-reexec
 sudo systemctl restart jenkins
 ```
 
-- 소스코드 빌드용 Open JDK 17 설치
-> Jenkins 구동에도 JDK가 필요해서 설치해야 한다.  
-> readlink -f $(which java) #경로 확인하기
-
-```bash
-wget https://download.java.net/java/GA/jdk17.0.2/dfd4a8d0985749f896bed50d7138ee7f/8/GPL/openjdk-17.0.2_linux-x64_bin.tar.gz
-tar -xvzf openjdk-17.0.2_linux-x64_bin.tar.gz
-mv jdk-17.0.2 /usr/lib/jvm/jdk-17.0.2
-```
+- 빌드 에이전트에 Eclipse Temurin JDK 21.0.13.1+2를 설치합니다. OS와 아키텍처에 맞는 JDK 및 SHA-256을 [공식 릴리스](https://github.com/adoptium/temurin21-binaries/releases/tag/jdk-21.0.13.1%2B2)에서 확인합니다.
 
 - docker 설치 및 권한 부여
     - [설치 방법](https://docs.docker.com/engine/install/ubuntu/)
@@ -84,8 +76,8 @@ su - jenkins -s /bin/bash
 ##### 2.2. Jenkins 서버 설정
 
 - 서버 설정 (메뉴 - Jenkins관리 > Tools)
-    - jdk 설정 : `/usr/lib/jvm/jdk-17.0.2/bin`
-    - gradle 설정 : `gradle 8.2.1` install automatically로 설치
+    - JDK 도구 이름은 `temurin-21.0.13.1+2`로 등록하고 JAVA_HOME은 설치한 JDK의 루트 디렉터리로 지정합니다.
+    - Gradle은 백엔드 저장소의 Wrapper를 사용합니다.
 - Github, Docker Hub 계정 Secret 추가 (메뉴 - Jenkins 관리 > Credentials)
     - Github 계정
         - `Username and Password`
