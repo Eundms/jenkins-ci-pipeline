@@ -22,6 +22,13 @@ pipeline {
         stage('Checkout and validate target') {
             steps {
                 deleteDir()
+                script {
+                    if (env.TARGET_ENV == 'local') {
+                        withCredentials([sshUserPrivateKey(credentialsId: 'vvue-gitops-writer', keyFileVariable: 'GITOPS_KEY')]) {
+                            sh 'sh "$VVUE_PIPELINE_DIR/scripts/github-local.sh" checkout'
+                        }
+                    }
+                }
                 sh '''
                     git clone --quiet -- "$VVUE_WEB_SOURCE" web
                     git clone --quiet -- "$VVUE_API_SOURCE" api
@@ -86,6 +93,13 @@ pipeline {
         stage('Record desired state') {
             steps {
                 sh 'python3 "$VVUE_PIPELINE_DIR/scripts/values.py" commit'
+                script {
+                    if (env.TARGET_ENV == 'local') {
+                        withCredentials([sshUserPrivateKey(credentialsId: 'vvue-gitops-writer', keyFileVariable: 'GITOPS_KEY')]) {
+                            sh 'sh "$VVUE_PIPELINE_DIR/scripts/github-local.sh" push'
+                        }
+                    }
+                }
             }
         }
     }

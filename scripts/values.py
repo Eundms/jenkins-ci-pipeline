@@ -12,10 +12,10 @@ COMPONENTS = ("web",) if os.environ.get("DELIVERY_COMPONENTS") == "web" else ("w
 
 
 def main():
-    repo = Path(os.environ["VVUE_GITOPS_DIR"]).resolve()
     env = os.environ["TARGET_ENV"]
     if env not in {"local", "staging"}:
         raise SystemExit(f"Unknown environment: {env}")
+    repo = Path("gitops" if env == "local" else os.environ["VVUE_GITOPS_DIR"]).resolve()
     path = f"apps/environments/{env}/values.yaml"
     values = repo / path
 
@@ -23,7 +23,7 @@ def main():
         return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
 
     if env == "local" and git("branch", "--show-current") != "master":
-        raise SystemExit("The local Git mirror reads the master branch.")
+        raise SystemExit("Local deployments track GitHub master.")
     if env == "staging" and git("branch", "--show-current") in {"", "master", "main"}:
         raise SystemExit("Use a feature branch for a staging promotion.")
     if git("status", "--porcelain", "--", path):
