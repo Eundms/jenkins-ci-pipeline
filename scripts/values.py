@@ -1,0 +1,67 @@
+"""Read image repositories and commit registry-verified digests for one environment."""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+COMPONENTS = ("web", "api")
+
+
+def main():
+    repo = Path(os.environ["VVUE_GITOPS_DIR"]).resolve()
+    env = os.environ["TARGET_ENV"]
+    if env not in {"local", "staging"}:
+        raise SystemExit(f"Unknown environment: {env}")
+    path = f"apps/environments/{env}/values.yaml"
+    values = repo / path
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+    if env == "local" and git("branch", "--show-current") != "master":
+        raise SystemExit("The local Git mirror reads the master branch.")
+    if env == "staging" and git("branch", "--show-current") in {"", "master", "main"}:
+        raise SystemExit("Use a feature branch for a staging promotion.")
+    if git("status", "--porcelain", "--", path):
+        raise SystemExit(f"Commit or move pending edits to {path} before running the job.")
+
+    config = yaml.safe_load(values.read_text())
+    operation = sys.argv[1]
+    if operation == "plan":
+        for name in COMPONENTS:
+            repository = config[name]["image"]["repository"]
+            registry, slash, _ = repository.partition("/")
+            if not slash or registry.split(":")[0].endswith(".invalid"):
+                raise SystemExit(f"Configure a reachable Harbor repository for {env}/{name}.")
+            Path(f"{name}.repository").write_text(repository + "\n")
+        Path("values.before").write_text(git("rev-parse", f"HEAD:{path}"))
+        return
+
+    if operation != "commit":
+        raise SystemExit(f"Unknown operation: {operation}")
+    if Path("values.before").read_text() != git("rev-parse", f"HEAD:{path}"):
+        raise SystemExit("The environment values changed while the images were building. Rerun the job.")
+    for name in COMPONENTS:
+        digest = Path(f"{name}.digest").read_text().strip()
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            raise SystemExit(f"Invalid registry digest for {name}")
+        config[name]["image"]["digest"] = digest
+
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml") as rendered_values:
+        yaml.safe_dump(config, rendered_values, sort_keys=False)
+        rendered_values.flush()
+        subprocess.run(["helm", "lint", "--strict", repo / "apps/charts/vvue-app",
+                        "-f", rendered_values.name], check=True)
+        values.write_bytes(Path(rendered_values.name).read_bytes())
+
+    if git("diff", "--name-only", "--", path):
+        git("commit", "--only", "-m", f"Deploy VVUE images to {env}", "--", path)
+    print(f"GitOps {env} desired state: {git('rev-parse', 'HEAD')}")
+
+
+if __name__ == "__main__":
+    main()
