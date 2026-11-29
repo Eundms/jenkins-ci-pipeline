@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-COMPONENTS = ("web", "api")
+COMPONENTS = ("web",) if os.environ.get("DELIVERY_COMPONENTS") == "web" else ("web", "api")
 
 
 def main():
@@ -32,6 +32,10 @@ def main():
     config = yaml.safe_load(values.read_text())
     operation = sys.argv[1]
     if operation == "plan":
+        if env == "staging":
+            local = yaml.safe_load((repo / "apps/environments/local/values.yaml").read_text())
+            image = local["web"]["image"]
+            Path("web.promotion-source").write_text(f"{image['repository']}@{image['digest']}\n")
         for name in COMPONENTS:
             repository = config[name]["image"]["repository"]
             registry, slash, _ = repository.partition("/")

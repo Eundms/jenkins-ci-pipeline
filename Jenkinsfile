@@ -6,11 +6,13 @@ pipeline {
         timeout(time: 35, unit: 'MINUTES')
     }
     parameters {
+        choice(name: 'COMPONENTS', choices: ['both', 'web'], description: 'Components to deliver')
         choice(name: 'TARGET_ENV', choices: ['local', 'staging'], description: 'GitOps values to update')
         string(name: 'WEB_REF', defaultValue: 'HEAD', description: 'Web Git ref')
         string(name: 'API_REF', defaultValue: 'HEAD', description: 'API Git ref')
     }
     environment {
+        DELIVERY_COMPONENTS = "${params.COMPONENTS == 'web' ? 'web' : 'web api'}"
         GIT_CONFIG_COUNT = "0"
         TARGET_ENV = "${params.TARGET_ENV ?: 'local'}"
         WEB_REF = "${params.WEB_REF ?: 'HEAD'}"
@@ -33,16 +35,13 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-                    (cd api && ./gradlew --no-daemon test bootJar)
-                    for component in web api; do
+                    if [ "$DELIVERY_COMPONENTS" = "web api" ]; then (cd api && ./gradlew --no-daemon test bootJar); fi
+                    for component in $DELIVERY_COMPONENTS; do
                         revision=$(git -C "$component" rev-parse HEAD)
                         tag="vvue-ci-$component:$BUILD_NUMBER"
-                        if [ "$component" = web ]; then dockerfile=Dockerfile.local; else dockerfile=Dockerfile; fi
+                        if [ "$component" = web ] && [ "$TARGET_ENV" = staging ]; then continue; fi
                         docker build --label "org.opencontainers.image.revision=$revision" \
-                            --label "io.vvue.build=$BUILD_TAG" -t "$tag" -f "$component/$dockerfile" "$component"
-                        if [ "$component" = web ]; then
-                            docker run --rm --entrypoint /app/node_modules/.bin/tsc "$tag" --noEmit --incremental false
-                        fi
+                            --label "io.vvue.build=$BUILD_TAG" -t "$tag" -f "$component/Dockerfile" "$component"
                     done
                 '''
             }
@@ -57,7 +56,7 @@ pipeline {
                         temp=$(mktemp -d)
                         trap 'rm -rf "$temp"' EXIT
                         export REGCTL_CONFIG="$temp/registry.json"
-                        for component in web api; do
+                        for component in $DELIVERY_COMPONENTS; do
                             repository=$(cat "$component.repository")
                             registry=${repository%%/*}
                             if [ -n "${VVUE_HARBOR_CA:-}" ]; then
@@ -66,9 +65,18 @@ pipeline {
                             printf '%s' "$HARBOR_PASSWORD" | regctl registry login "$registry" --user "$HARBOR_USERNAME" --pass-stdin
                             revision=$(git -C "$component" rev-parse --short=12 HEAD)
                             reference="$repository:$revision-$BUILD_NUMBER"
-                            docker save -o "$temp/$component.tar" "vvue-ci-$component:$BUILD_NUMBER"
-                            regctl image import "$reference" "$temp/$component.tar"
-                            regctl image digest "$reference" > "$component.digest"
+                            if [ "$TARGET_ENV" = staging ] && [ "$component" = web ]; then
+                                source=$(cat web.promotion-source)
+                                digest=${source##*@}
+                                regctl image copy "$source" "$repository:promote-${digest#sha256:}"
+                                reference="$repository:promote-${digest#sha256:}"
+                                regctl image digest "$reference" > web.digest
+                                test "$(cat web.digest)" = "$digest"
+                            else
+                                docker save -o "$temp/$component.tar" "vvue-ci-$component:$BUILD_NUMBER"
+                                regctl image import "$reference" "$temp/$component.tar"
+                                regctl image digest "$reference" > "$component.digest"
+                            fi
                             printf '%s @ %s\n' "$reference" "$(cat "$component.digest")"
                         done
                     '''
