@@ -48,7 +48,15 @@ pipeline {
         }
         stage('Push and resolve digests') {
             steps {
-                withCredentials([usernamePassword(credentialsId: 'vvue-harbor-publisher', usernameVariable: 'HARBOR_USERNAME', passwordVariable: 'HARBOR_PASSWORD')]) {
+                script {
+                    if (env.TARGET_ENV == 'staging') {
+                        withCredentials([usernamePassword(credentialsId: 'vvue-harbor-publisher', usernameVariable: 'SOURCE_USER', passwordVariable: 'SOURCE_PASSWORD'),
+                                         usernamePassword(credentialsId: 'vvue-staging-harbor-publisher', usernameVariable: 'DEST_USER', passwordVariable: 'DEST_PASSWORD')]) {
+                            sh 'sh "$VVUE_PIPELINE_DIR/scripts/promote-web.sh"'
+                        }
+                    }
+                }
+                withCredentials([usernamePassword(credentialsId: env.TARGET_ENV == 'local' ? 'vvue-harbor-publisher' : 'vvue-staging-harbor-publisher', usernameVariable: 'HARBOR_USERNAME', passwordVariable: 'HARBOR_PASSWORD')]) {
                     sh '''
                         set +x
                         set -eu
@@ -57,6 +65,7 @@ pipeline {
                         trap 'rm -rf "$temp"' EXIT
                         export REGCTL_CONFIG="$temp/registry.json"
                         for component in $DELIVERY_COMPONENTS; do
+                            if [ "$TARGET_ENV" = staging ] && [ "$component" = web ]; then continue; fi
                             repository=$(cat "$component.repository")
                             registry=${repository%%/*}
                             if [ -n "${VVUE_HARBOR_CA:-}" ]; then
@@ -65,18 +74,9 @@ pipeline {
                             printf '%s' "$HARBOR_PASSWORD" | regctl registry login "$registry" --user "$HARBOR_USERNAME" --pass-stdin
                             revision=$(git -C "$component" rev-parse --short=12 HEAD)
                             reference="$repository:$revision-$BUILD_NUMBER"
-                            if [ "$TARGET_ENV" = staging ] && [ "$component" = web ]; then
-                                source=$(cat web.promotion-source)
-                                digest=${source##*@}
-                                regctl image copy "$source" "$repository:promote-${digest#sha256:}"
-                                reference="$repository:promote-${digest#sha256:}"
-                                regctl image digest "$reference" > web.digest
-                                test "$(cat web.digest)" = "$digest"
-                            else
-                                docker save -o "$temp/$component.tar" "vvue-ci-$component:$BUILD_NUMBER"
-                                regctl image import "$reference" "$temp/$component.tar"
-                                regctl image digest "$reference" > "$component.digest"
-                            fi
+                            docker save -o "$temp/$component.tar" "vvue-ci-$component:$BUILD_NUMBER"
+                            regctl image import "$reference" "$temp/$component.tar"
+                            regctl image digest "$reference" > "$component.digest"
                             printf '%s @ %s\n' "$reference" "$(cat "$component.digest")"
                         done
                     '''
