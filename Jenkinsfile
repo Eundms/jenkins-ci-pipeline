@@ -115,7 +115,12 @@ pipeline {
                             revision=$(git -C "$component" rev-parse --short=12 HEAD)
                             reference="$repository:$revision-$BUILD_NUMBER"
                             docker save -o "$temp/$component.tar" "vvue-ci-$component:$BUILD_NUMBER"
-                            regctl image import "$reference" "$temp/$component.tar"
+                            attempt=1
+                            until regctl image import "$reference" "$temp/$component.tar"; do
+                                if [ "$attempt" -ge 3 ]; then exit 1; fi
+                                sleep $((attempt * 10))
+                                attempt=$((attempt + 1))
+                            done
                             regctl image digest "$reference" > "$component.digest"
                             printf '%s @ %s\n' "$reference" "$(cat "$component.digest")"
                         done
