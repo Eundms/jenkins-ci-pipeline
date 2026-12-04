@@ -38,11 +38,43 @@ pipeline {
                 '''
             }
         }
-        stage('Test and build') {
+        stage('Regression tests') {
+            parallel {
+                stage('Web memory map') {
+                    steps {
+                        dir('web') {
+                            sh '''
+                                set -eu
+                                npm ci --legacy-peer-deps
+                                npx --no-install playwright install chromium
+                                npm run harness
+                            '''
+                        }
+                    }
+                    post {
+                        always {
+                            archiveArtifacts artifacts: 'web/harness/harness-results/**/*.xml,web/harness/harness-results/**/*.png', allowEmptyArchive: true
+                        }
+                    }
+                }
+                stage('API integration tests') {
+                    when { expression { env.DELIVERY_COMPONENTS.contains('api') } }
+                    steps {
+                        dir('api') { sh './gradlew --no-daemon test' }
+                    }
+                    post {
+                        always {
+                            archiveArtifacts artifacts: 'api/build/test-results/test/*.xml', allowEmptyArchive: true
+                        }
+                    }
+                }
+            }
+        }
+        stage('Build images') {
             steps {
                 sh '''
                     set -eu
-                    if [ "$DELIVERY_COMPONENTS" = "web api" ]; then (cd api && ./gradlew --no-daemon test bootJar); fi
+                    if [ "$DELIVERY_COMPONENTS" = "web api" ]; then (cd api && ./gradlew --no-daemon bootJar); fi
                     for component in $DELIVERY_COMPONENTS; do
                         revision=$(git -C "$component" rev-parse HEAD)
                         tag="vvue-ci-$component:$BUILD_NUMBER"
