@@ -7,7 +7,7 @@ pipeline {
     }
     parameters {
         choice(name: 'COMPONENTS', choices: ['both', 'web'], description: 'Components to deliver')
-        choice(name: 'TARGET_ENV', choices: ['local', 'staging'], description: 'GitOps values to update')
+        choice(name: 'TARGET_ENV', choices: ['local', 'staging', 'seoul'], description: 'GitOps values to update')
         string(name: 'WEB_REF', defaultValue: 'HEAD', description: 'Web Git ref')
         string(name: 'API_REF', defaultValue: 'HEAD', description: 'API Git ref')
     }
@@ -23,7 +23,7 @@ pipeline {
             steps {
                 deleteDir()
                 script {
-                    if (env.TARGET_ENV == 'local') {
+                    if (env.TARGET_ENV in ['local', 'seoul']) {
                         withCredentials([sshUserPrivateKey(credentialsId: 'vvue-gitops-writer', keyFileVariable: 'GITOPS_KEY')]) {
                             sh 'sh "$VVUE_PIPELINE_DIR/scripts/github-local.sh" checkout'
                         }
@@ -79,6 +79,7 @@ pipeline {
                         revision=$(git -C "$component" rev-parse HEAD)
                         tag="vvue-ci-$component:$BUILD_NUMBER"
                         if [ "$component" = web ] && [ "$TARGET_ENV" = staging ]; then continue; fi
+                        if [ "$TARGET_ENV" = seoul ]; then export DOCKER_DEFAULT_PLATFORM=linux/amd64; fi
                         docker build --label "org.opencontainers.image.revision=$revision" \
                             --label "io.vvue.build=$BUILD_TAG" -t "$tag" -f "$component/Dockerfile" "$component"
                     done
@@ -95,7 +96,7 @@ pipeline {
                         }
                     }
                 }
-                withCredentials([usernamePassword(credentialsId: env.TARGET_ENV == 'local' ? 'vvue-harbor-publisher' : 'vvue-staging-harbor-publisher', usernameVariable: 'HARBOR_USERNAME', passwordVariable: 'HARBOR_PASSWORD')]) {
+                withCredentials([usernamePassword(credentialsId: env.TARGET_ENV == 'local' ? 'vvue-harbor-publisher' : "vvue-${env.TARGET_ENV}-harbor-publisher", usernameVariable: 'HARBOR_USERNAME', passwordVariable: 'HARBOR_PASSWORD')]) {
                     sh '''
                         set +x
                         set -eu
@@ -126,7 +127,7 @@ pipeline {
             steps {
                 sh 'python3 "$VVUE_PIPELINE_DIR/scripts/values.py" commit'
                 script {
-                    if (env.TARGET_ENV == 'local') {
+                    if (env.TARGET_ENV in ['local', 'seoul']) {
                         withCredentials([sshUserPrivateKey(credentialsId: 'vvue-gitops-writer', keyFileVariable: 'GITOPS_KEY')]) {
                             sh 'sh "$VVUE_PIPELINE_DIR/scripts/github-local.sh" push'
                         }

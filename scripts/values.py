@@ -13,17 +13,17 @@ COMPONENTS = ("web",) if os.environ.get("DELIVERY_COMPONENTS") == "web" else ("w
 
 def main():
     env = os.environ["TARGET_ENV"]
-    if env not in {"local", "staging"}:
+    if env not in {"local", "staging", "seoul"}:
         raise SystemExit(f"Unknown environment: {env}")
-    repo = Path("gitops" if env == "local" else os.environ["VVUE_GITOPS_DIR"]).resolve()
+    repo = Path("gitops" if env != "staging" else os.environ["VVUE_GITOPS_DIR"]).resolve()
     path = f"apps/environments/{env}/values.yaml"
     values = repo / path
 
     def git(*args):
         return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
 
-    if env == "local" and git("branch", "--show-current") != "master":
-        raise SystemExit("Local deployments track GitHub master.")
+    if env != "staging" and git("branch", "--show-current") != "master":
+        raise SystemExit("This environment tracks GitHub master.")
     if env == "staging" and git("branch", "--show-current") in {"", "master", "main"}:
         raise SystemExit("Use a feature branch for a staging promotion.")
     if git("status", "--porcelain", "--", path):
@@ -38,6 +38,10 @@ def main():
             Path("web.promotion-source").write_text(f"{image['repository']}@{image['digest']}\n")
         for name in COMPONENTS:
             repository = config[name]["image"]["repository"]
+            if env == "seoul" and "/" not in repository:
+                # On first delivery the running tag still belongs to the node.
+                project = os.environ["VVUE_SEOUL_HARBOR_PROJECT"].rstrip("/")
+                repository = f"{project}/vvue-{'fe' if name == 'web' else 'be'}"
             registry, slash, _ = repository.partition("/")
             if not slash or registry.split(":")[0].endswith(".invalid"):
                 raise SystemExit(f"Configure a reachable Harbor repository for {env}/{name}.")
@@ -53,7 +57,16 @@ def main():
         digest = Path(f"{name}.digest").read_text().strip()
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
             raise SystemExit(f"Invalid registry digest for {name}")
-        config[name]["image"]["digest"] = digest
+        image = config[name]["image"]
+        image["digest"] = digest
+        if env == "seoul":
+            image["repository"] = Path(f"{name}.repository").read_text().strip()
+            image.pop("tag", None)
+
+    if env == "seoul":
+        if any(not config[name]["image"].get("digest") for name in ("api", "web")):
+            raise SystemExit("The first Seoul delivery must publish both images.")
+        config.update(imagePullSecret="vvue-harbor-pull", imagePullPolicy="Always")
 
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml") as rendered_values:
         yaml.safe_dump(config, rendered_values, sort_keys=False)
