@@ -76,7 +76,16 @@ def main():
         values.write_bytes(Path(rendered_values.name).read_bytes())
 
     if git("diff", "--name-only", "--", path):
-        git("commit", "--only", "-m", f"Deploy VVUE images to {env}", "--", path)
+        tickets = []
+        for component in COMPONENTS:
+            subject = subprocess.check_output(
+                ["git", "-C", component, "log", "-1", "--format=%s"], text=True
+            )
+            match = re.match(r"([A-Z][A-Z0-9]+-\d+) ", subject)
+            if match and match[1] not in tickets:
+                tickets.append(match[1])
+        title = " ".join([*tickets, f"Deploy VVUE images to {env}"])
+        git("commit", "--only", "-m", title, "--", path)
     print(f"GitOps {env} desired state: {git('rev-parse', 'HEAD')}")
 
 
