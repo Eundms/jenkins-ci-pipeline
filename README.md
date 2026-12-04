@@ -13,3 +13,5 @@ TARGET_ENV는 GitOps 작업 트리의 apps/environments/<환경>/values.yaml을 
 웹 테스트에는 Node 22, npm, Python 3 및 Playwright Chromium 실행 환경이 필요하다. Linux 에이전트는 최초 한 번 Chromium 시스템 라이브러리를 설치한다. Regression tests 단계는 Storybook에 실제 추억 지도 화면을 띄워 모바일 검색과 지역 필터를 검사한다. API가 배포 대상이면 Docker가 연결된 에이전트에서 MySQL과 Redis를 사용하는 Gradle 테스트를 함께 실행한다. 실패하면 이후 이미지 빌드, Harbor 전송, GitOps 변경이 중단된다. 검사 결과 XML과 프론트 실패 화면은 해당 빌드의 Artifacts에서 볼 수 있다.
 
 로컬 K3s의 실계정 검증은 웹 저장소에서 `npm run harness:k3s`로 별도 실행한다. 이 검증은 localhost:18080에 연결하고 로컬 데모 계정 두 개로 일정을 작성하므로 공용 CI에서는 실행하지 않는다.
+
+서울 배포는 `TARGET_ENV=seoul`로 실행한다. 서울 노드가 사용하는 linux/amd64 이미지를 만들고 `vvue-seoul-harbor-publisher` 자격증명으로 두 다이제스트를 확인한 뒤 GitHub master에 올린다. 최초 노드 이미지에서 전환할 때는 `COMPONENTS=both`와 에이전트 설정 `VVUE_SEOUL_HARBOR_PROJECT=127.0.0.1:31443/vvue`가 필요하다. 웹·API가 모두 전환된 뒤에는 values의 저장소를 그대로 사용한다. 에이전트에서 전용 CA와 사설 SSH 터널을 사용할 수 있어야 한다.
